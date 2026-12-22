@@ -1,0 +1,30 @@
+# Runs without credentials. Set CUCM_CONFIG to use another configuration file, and add
+# compose.secrets.example.yaml as an override for a cluster with enabled: true.
+# The image is the release published on Docker Hub; its tag is the release version and is raised
+# with each release. `docker compose up -d --build` builds it from ../download under the same name.
+services:
+  downloader:
+    image: docker.io/drmxxxxx/cucm-downloader:0.9.0
+    build:
+      context: ../download
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    volumes:
+      - ${CUCM_DATA:-data}:/data
+      - ${CUCM_STATE:-state}:/state
+      - ${CUCM_ARCHIVE:-archive}:/archive
+      - ${CUCM_CONFIG:-./config.example.yaml}:/etc/cucm-downloader/config.yaml:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+
+volumes:
+  data: {}
+  state: {}
+  archive: {}

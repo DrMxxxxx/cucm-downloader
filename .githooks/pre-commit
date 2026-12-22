@@ -1,0 +1,37 @@
+#!/bin/sh
+# Scans the staged changes for secrets with gitleaks before each commit, using the same version and
+# settings as CI (.gitleaks.toml). Turn it on once per clone:
+#
+#   git config core.hooksPath .githooks
+#
+# A local gitleaks binary is used if one is on PATH. Otherwise the pinned Docker image runs. Without
+# either, the commit stops: an unchecked commit is not the default.
+set -eu
+
+image='zricethezav/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9'
+root=$(git rev-parse --show-toplevel)
+args='git --pre-commit --staged --config .gitleaks.toml --ignore-gitleaks-allow --redact --no-banner --verbose'
+
+cd "$root"
+
+if command -v gitleaks >/dev/null 2>&1; then
+    # shellcheck disable=SC2086 # args are fixed words
+    exec gitleaks $args .
+fi
+
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    # Git Bash on Windows needs a Windows path for the mount and must not rewrite /repo.
+    mount=$root
+    if command -v cygpath >/dev/null 2>&1; then
+        mount=$(cygpath -w "$root")
+    fi
+    # shellcheck disable=SC2086 # args are fixed words
+    MSYS_NO_PATHCONV=1 exec docker run --rm \
+        -v "$mount:/repo" -w /repo \
+        -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+        "$image" $args /repo
+fi
+
+echo "pre-commit: gitleaks not found and Docker not reachable, so the secret scan cannot run." >&2
+echo "pre-commit: install gitleaks v8.30.0 or start Docker, then commit again." >&2
+exit 1

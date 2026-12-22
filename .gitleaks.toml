@@ -1,0 +1,10 @@
+# Default gitleaks rules. The whole history is scanned in CI.
+# gitleaks:allow comments are ignored (--ignore-gitleaks-allow in CI, the pre-commit hook and the
+# export): every exception is listed here, pinned to the exact synthetic value.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test passwords of the CUCM fake and the tests (no real system uses them)"
+regexTarget = "secret"
+regexes = ['''^(S3cret-pw-Zq81|Fake-pw-9Zk2)$''']

@@ -1,0 +1,6 @@
+# Allowlist for scan-image.sh: findings that the gate accepts. Every entry needs:
+#   id          the vulnerability ID, for example CVE-2026-12345
+#   statement   the reason why the finding is accepted
+#   expired_at  a date at most 90 days ahead; an expired entry stops matching, so the finding fails the gate again
+#   purls       the affected packages (or paths), as narrow as possible, so that the entry covers nothing else
+vulnerabilities: []

@@ -1,0 +1,114 @@
+name: Release
+
+# Release commits and tags are pushed by the maintainer's release process.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: sh
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    needs: ci
+    # Docker Hub credentials exist only in this environment.
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      # actions/checkout v7.0.1, resolved 2026-12-17 (tag commit dated 2026-07-17).
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Work out version, commit, image and build time
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sh scripts/ci/release.sh version "$TAG")
+          sha=$(git rev-parse HEAD)
+          image=$(sh scripts/ci/release.sh compose-version "$version")
+          created=$(sh scripts/ci/release.sh created "$sha")
+          {
+            printf 'VERSION=%s\n' "$version"
+            printf 'SHA=%s\n' "$sha"
+            printf 'IMAGE=%s\n' "$image"
+            printf 'CREATED=%s\n' "$created"
+          } >>"$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          docker build --pull --platform linux/amd64 --provenance=false \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            --label "org.opencontainers.image.created=$CREATED" \
+            -t "$IMAGE" download
+
+      - name: Verify labels and notices file
+        run: sh scripts/ci/release.sh verify
+
+      - name: Scan for known vulnerabilities
+        run: sh scripts/ci/scan-image.sh "$IMAGE"
+
+      - name: Check that the version is not on Docker Hub yet
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: sh scripts/ci/release.sh absent "$IMAGE"
+
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push the version tag
+        id: push
+        run: |
+          ref=$(sh scripts/ci/release.sh push "$IMAGE")
+          printf 'ref=%s\n' "$ref" >>"$GITHUB_OUTPUT"
+          printf 'Image: %s\n' "$ref" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Log out and remove the local image
+        if: always()
+        run: |
+          docker logout docker.io >/dev/null 2>&1 || true
+          docker image rm "$IMAGE" >/dev/null 2>&1 || true
+
+  github-release:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          TAG: ${{ github.ref_name }}
+          IMAGE_REF: ${{ needs.image.outputs.ref }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(mktemp)
+          printf 'Image: %s\n\nChanges: %s/%s/blob/%s/CHANGELOG.md\n' \
+            "$IMAGE_REF" "$SERVER_URL" "$REPOSITORY" "$TAG" >"$notes"
+          gh release create "$TAG" --repo "$REPOSITORY" --verify-tag --title "$TAG" --notes-file "$notes"

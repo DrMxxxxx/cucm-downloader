@@ -1,0 +1,10 @@
+# Shell scripts must keep LF, also in Windows clones with core.autocrlf.
+.githooks/* text eol=lf
+*.sh text eol=lf
+# Go sources and module files keep LF, also in Windows clones with core.autocrlf.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+# Licence and notices files keep LF so that checksums and byte comparisons are stable.
+LICENSE text eol=lf
+download/THIRD_PARTY_NOTICES.txt text eol=lf

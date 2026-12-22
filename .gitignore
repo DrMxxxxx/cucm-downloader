@@ -1,0 +1,25 @@
+# Sensitive local SDL samples, must never be committed
+/logs/
+
+# Cisco AXL SQL Toolkit, downloaded from the CUCM; Cisco licence, keep local
+/axlsqltoolkit*.zip
+
+# Local runtime data and secrets of the download service
+/deploy/secrets/
+/deploy/config.yaml
+/deploy/.env
+/deploy/cucm-api-endpoints.md
+*.sqlite
+*.sqlite-*
+*.db
+*.db-wal
+*.db-shm
+
+# Editors
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# env files
+.env

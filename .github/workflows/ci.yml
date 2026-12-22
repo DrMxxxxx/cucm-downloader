@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # New vulnerabilities must show up without a push.
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  # The release workflow runs the same checks on the tag commit before it builds the image.
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: sh
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    # Same image as the build stage of download/Dockerfile.
+    container: golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+    timeout-minutes: 30
+    steps:
+      - name: Install git, a C compiler, jq and curl
+        run: apk add -q --no-cache git build-base jq curl
+
+      # actions/checkout v7.0.1, resolved 2026-12-17 (tag commit dated 2026-07-17).
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check repository rules
+        run: sh scripts/ci/repo-guards.sh
+
+      - name: Install gitleaks
+        run: sh scripts/ci/install-gitleaks.sh /usr/local/bin
+
+      - name: Scan the full history for secrets
+        run: |
+          /usr/local/bin/gitleaks git . --config .gitleaks.toml --ignore-gitleaks-allow --redact --no-banner --verbose
+
+      - name: Check format, vet and modules
+        working-directory: download
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "not formatted:"; echo "$unformatted"; exit 1; fi
+          go vet ./...
+          go mod tidy -diff
+
+      # The notices file ships in the image: it must match the modules linked into the binary.
+      - name: Check third-party notices
+        run: sh scripts/ci/third-party-notices.sh --check
+
+      # Asks the live Go vulnerability database and reports only code that is really called.
+      - name: Check dependencies and the Go version for known vulnerabilities
+        working-directory: download
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Test the CI scripts
+        run: |
+          sh scripts/ci/release-test.sh
+          sh scripts/ci/dco-check-test.sh
+          sh scripts/ci/go-test-report-test.sh
+          sh scripts/ci/install-gitleaks-test.sh
+
+      # The script runs go test -json and prints a report: failed tests with their output and
+      # shuffle seed, package times, the slowest tests and the CPU limits of the runner. go test
+      # -json is read only at the end, so a hung test shows its output only at the timeout.
+      # modernc.org/... is the pure-Go SQLite. With checkptr, which -race turns on, the SQLite-bound
+      # packages ran about 3 times slower, so checkptr is off for modernc.org/... only. The race
+      # detector stays on for all code, and the repository guard keeps unsafe out of our own module.
+      - name: Test with the race detector
+        working-directory: download
+        env:
+          CGO_ENABLED: "1"
+        run: sh ../scripts/ci/go-test-report.sh "$RUNNER_TEMP/go-test.json" -- -race -shuffle=on -count=1 -timeout 25m -gcflags=modernc.org/...=-d=checkptr=0 ./...
+
+  # Replaces a DCO app: every commit of a pull request needs a Signed-off-by line of its author.
+  # Commits on main come from the maintainer's release process and are not checked.
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # actions/checkout v7.0.1, resolved 2026-12-17 (tag commit dated 2026-07-17).
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the sign-off of every commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/ci/dco-check.sh "$BASE_SHA" "$HEAD_SHA"
+
+  # The image of the branch, scanned only on the daily schedule and on a manual start: a new
+  # vulnerability in the base image or a dependency shows up without a push. The release
+  # workflow scans the release image before the push.
+  image-scan:
+    needs: checks
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # actions/checkout v7.0.1, resolved 2026-12-17 (tag commit dated 2026-07-17).
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build
+        run: docker build --pull -t cucm-downloader:scan download
+
+      - name: Scan for known vulnerabilities
+        run: sh scripts/ci/scan-image.sh cucm-downloader:scan
+
+      - name: Remove the local image
+        if: always()
+        run: docker image rm cucm-downloader:scan >/dev/null 2>&1 || true

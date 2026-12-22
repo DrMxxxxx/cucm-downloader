@@ -1,0 +1,55 @@
+# Sample configuration. It loads without credentials, because the cluster is disabled.
+data_dir: /data
+state_dir: /state
+log_level: info   # debug, info, warn or error
+limits:
+  max_bulk_total: 32
+  max_unpacked_file_mb: 1024
+disk:
+  warn_below_free_gb: 50
+  pause_below_free_gb: 20
+  emergency_evict: false    # true deletes the oldest unread files at the pause threshold
+# The incident capture is off unless archive_dir is set. The folder must lie outside data_dir and state_dir.
+# archive_dir: /archive
+# capture_max_age: 168h
+# capture_max_gb: 10
+clusters:
+  - name: test
+    enabled: false
+    publisher: cucm1.example.test
+    soap_port: 8443
+    ca_file: /run/secrets/cucm_test_ca
+    insecure_skip_verify: false  # true turns TLS checks off, test systems only
+    username_file: /run/secrets/cucm_test_user
+    password_file: /run/secrets/cucm_test_password
+    dns_suffix: example.test
+    node_overrides: {}
+    buffer_max_age: 30m     # unread files in logs/ are deleted after this time
+    live_max_age: 24h       # live files in live/ are removed after this time without change
+    max_lookback: 168h
+    reconcile_interval: 15m
+    sdl_deadline: 10m
+    limits:
+      max_bulk_per_node: 4
+      max_bulk_per_cluster: 20
+    services:
+      # live_include switches on the live mode for a service (buffer contract 6, live/). Without a
+      # reader of live/ it only costs disk space, which live_max_age limits through the sweep.
+      # Closed call logs still go to logs/ in full (contract 6, section 7.7, rule 10).
+      - name: Cisco CallManager
+        list_interval: 60s
+        priority: 1
+        exclude: ["*.gzo"]
+        live_include: ["calllogs_*"]
+      - name: Cisco CTIManager
+        list_interval: 5m
+        priority: 2
+        exclude: ["*.gzo"]
+      - name: Cisco Tomcat
+        list_interval: 5m
+        priority: 3
+        live_include: ["catalina.out"]
+      - name: Cisco Audit Logs   # compliance: who changed what, logins
+        list_interval: 5m
+        priority: 2
+        exclude: ["vos-audit.log"]   # active file, its rotated copies vos-audit.log.N are fetched
