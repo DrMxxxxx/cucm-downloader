@@ -6,11 +6,15 @@ This is an independent project. It is not affiliated with or endorsed by Cisco. 
 
 ## Status and tested versions
 
-Release 0.9.0 (2026-12-22) is the first public release. Earlier versions were internal. It writes buffer contract 6, the agreed layout of the files in the buffer that the service and the reader share. This guide describes release 0.9.0. It runs on a CUCM 15.0.1 test system, which is the only version tested.
+Release 0.9.0 (2026-12-22) is the first public release. Earlier versions were internal and were never published. This guide describes release 0.9.0.
 
-Release candidate 0.9.0-rc.2 ran for about 67 hours on the CUCM 15.0.1 test system with two nodes, together with the Elastic integration that reads buffer contract 6. No download failed or was lost. The code of 0.9.0 is the same as rc.2.
+The service writes the downloaded files to the buffer, a directory that a reader takes the files from. The buffer contract is the agreed file layout that the service writes and the reader expects: the folders, the file names and the rules for reading and deleting. Its version is in the image label `buffer-contract`. Release 0.9.0 writes version 6. The specification is [`docs/design/buffer-contract.md`](docs/design/buffer-contract.md).
 
-Verified on that system with release 0.8.0 (the code paths are unchanged in 0.9.0):
+Release 0.9.0 runs on a CUCM 15.0.1 test system, which is the only version tested.
+
+Release candidate 0.9.0-rc.2 (a test build of the release before the final one) ran for about 67 hours on the CUCM 15.0.1 test system with two nodes, together with the Elastic integration `cucm`. No download failed or was lost. The code of 0.9.0 is the same as rc.2.
+
+Verified with an internal version before 0.9.0, whose code paths for these items are unchanged in 0.9.0:
 
 - the `~h` stamp of SDL files, which carries the time from the head line of an SDL file (SDL, the Signal Distribution Layer, produces the trace files that hold call data);
 - the `~a` stamp of audit files, which carries the time from the header line of an audit file;
@@ -23,17 +27,14 @@ Items that are not yet verified on a real system are listed under [Known limits]
 
 ## What you need
 
-- A Linux host with Docker Engine and the Docker Compose v2 plugin (`docker compose`). The release image is built for `linux/amd64` only, and `linux/amd64` is the only platform tested. Build from source for other platforms. The Dockerfile sets no platform, so a source build takes the architecture of the machine that builds it.
-- Docker Desktop is not tested.
+- Docker Engine with the Docker Compose v2 plugin (`docker compose`). This is needed for the published image and for a source build. No Go installation is needed.
+- A Linux host. The release image is built for `linux/amd64` only, which is the only platform tested. Docker Desktop is not tested. On another platform, build from source. The Dockerfile sets no platform, so a source build takes the architecture of the machine that builds it.
 - Outbound HTTPS from the host to the Publisher (the node that holds the cluster configuration) and to each node, on `soap_port` (default 8443). The service publishes no port, so nothing has to reach the container.
 - A CUCM cluster (tested: 15.0.1) and a CUCM application user with the roles in [The CUCM account](#the-cucm-account). The sample configuration contacts no CUCM and needs no credentials.
 - Free disk space for the buffer. By default, downloads pause when free space falls below 20 GB and warn below 50 GB.
-- A reader for the buffer, such as the Elastic Agent with the `cucm` integration (see [The buffer and its reader](#the-buffer-and-its-reader)).
-- Docker, to build from source. No Go installation is needed.
+- A reader for the buffer, such as the Elastic Agent with the `cucm` integration. The integration is not yet published (see [The buffer and its reader](#the-buffer-and-its-reader) and [Elastic integration](#elastic-integration)).
 
 ## Quick start with the published image
-
-> **Not yet possible:** the release image is not yet on Docker Hub, so this path does not work until it is published. Use [Build from source](#build-from-source) until then.
 
 This starts the service with the sample configuration. The cluster in the sample is disabled, so no credentials are needed and no CUCM is contacted.
 
@@ -43,7 +44,7 @@ cd cucm-downloader/deploy
 docker compose up -d --no-build
 ```
 
-`--no-build` makes Compose use the image `docker.io/drmxxxxx/cucm-downloader` with the tag in `deploy/compose.yaml`, and not build it. The image has no shell. By default it starts `run --config /etc/cucm-downloader/config.yaml`.
+`--no-build` makes Compose pull the published image `docker.io/drmxxxxx/cucm-downloader:0.9.0`, the tag named in `deploy/compose.yaml`, and not build it. The first start pulls the image from Docker Hub. The image has no shell. By default it starts `run --config /etc/cucm-downloader/config.yaml`.
 
 Check that the service is running:
 
@@ -209,24 +210,19 @@ The Elastic integration `cucm` (data streams, ingest pipelines that parse each r
 
 ## Compatibility
 
-| Downloader version | Buffer contract | Integration `cucm` version |
+| Downloader version | Buffer contract | Integration `cucm` |
 |---|---|---|
 | 0.9.0 | 6 | not yet published |
-| 0.8.0 | 5 | - |
-| 0.6.0, 0.7.0 | 4 | - |
-| 0.4.0, 0.5.0 | 3 | - |
-| 0.2.0 to 0.3.2 | 2 | - |
-| 0.1.0, 0.1.1 | 1 | - |
 
-A dash means that no integration version is recorded for that row.
+Earlier versions (0.1.0 to 0.8.0) were internal and were never published. Their changes are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
-Buffer contract 6 is specified in [`docs/design/buffer-contract.md`](docs/design/buffer-contract.md). The rules that matter most for a reader:
+The rules of the buffer contract that matter most for a reader:
 
 - Read `logs/` for closed files. Read `live/` for growing files. `live/` exists only when live mode is on.
 - Never delete, rename or truncate a file in `live/`. Only the Downloader removes them.
 - When a closed call log is in both `logs/` and `live/`, remove the repeated lines.
-- A stored path is never reused for other content, and `logs/` holds no empty files (contract section 4, rule 3, and section 3).
-- Closed `.gz` files are stored unpacked, under their name without `.gz`. Gzip files that buffer contract 2 left (versions 0.2.0 to 0.3.2) stay in the buffer for up to `buffer_max_age` after an upgrade, so a reader must still accept them.
+- A stored path is never reused for other content, and `logs/` holds no empty files (buffer contract, section 4, rule 3, and section 3).
+- Closed `.gz` files are stored unpacked, under their name without `.gz`.
 
 ## Known limits
 
@@ -256,7 +252,7 @@ This section lists the errors that a user can trigger, with the cause and the fi
 | Message | Cause | Fix |
 |---|---|---|
 | `invalid configuration: <field>: <message>` (several errors are joined by `; `) | A value is missing or wrong. The message names the field, for example `clusters[0].publisher: must be a bare host name, without scheme, port or path`. The values are never shown. | Correct the named field in the configuration file. |
-| `<field>: unknown key` | A key that the service does not know. A `password` key is rejected. An older file may still contain `clusters[N].axl_version`, which gives `clusters[N].axl_version: unknown key`, because the service no longer calls AXL. | Delete the key. Put the password in `cucm_test_password`, not in the configuration. |
+| `<field>: unknown key` | A key that the service does not know. A `password` key is rejected. | Delete the key. Put the password in `cucm_test_password`, not in the configuration. |
 | `<field>: cannot be read: <os error>` | A secret file (`username_file`, `password_file` or `ca_file`) is missing or cannot be read by UID 65532. The example field names are `clusters[0].username_file` and `clusters[0].ca_file`. | Install the file with the owner UID 65532 and mode `0400`, as in [Connect a cluster](#connect-a-cluster), step 2. Check that the secret names in `compose.secrets.example.yaml` match the file paths. |
 | `<field>: must not be empty` | A secret file exists but is empty. | Write the value into the file. |
 | `clusters[N].ca_file: must hold at least one certificate` | The CA file is empty. | Put the PEM bundle into the file. |
@@ -272,7 +268,6 @@ This section lists the errors that a user can trigger, with the cause and the fi
 | `state directory not writable: <path> (uid <n>): <cause>` (exit 78) | The service cannot open `service.lock` in the state directory. | The same fix as for `state database not writable`, for `/state`. |
 | `state_dir: must not be, contain or lie inside data_dir` (exit 78) | `data_dir` and `state_dir` are equal, or one lies inside the other. | Use two separate directories, for example `/data` and `/state`. |
 | `clusters[N].services[M].list_interval: must be at least 10s` or `clusters[N].reconcile_interval: must be at least 60s` (exit 78) | An interval is below its minimum, zero or negative. | Raise the value. See [Limits of the configuration](download/README.md#limits-of-the-configuration). |
-| `clusters[N].live_reader_confirmed: unknown key` (exit 78) | The key was removed. | Delete the key. |
 | `probe: no cluster is enabled` (exit 1) | No cluster has `enabled: true`. | Enable a cluster, see [Connect a cluster](#connect-a-cluster). |
 | `probe: several clusters are enabled, name one with --cluster` (exit 1) | More than one cluster is enabled. | Add `--cluster <name>`. |
 | `probe: no enabled cluster named "<name>"` (exit 1) | The name given with `--cluster` is not an enabled cluster. | Use the name of an enabled cluster. |
